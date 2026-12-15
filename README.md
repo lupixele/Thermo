@@ -1,64 +1,85 @@
-# Thermo 🌡️
+# Thermo
 
-> A clean, native Windows 11 hardware monitor extension for **PowerToys Command Palette** and the **PowerToys Dock**.
+> A lightweight, native Windows 11 hardware monitor AppBar dock — available as a **366 KB standalone Rust edition (`ThermoRust`)**, a **standalone WinUI 3 edition (`ThermoDock`)**, and the original **PowerToys Command Palette extension (`Thermo`)**.
 
-Monitors CPU temperatures, GPU temperature, and system utilization with authentic Segoe Fluent Icons, zero emoji clutter, and independent dock widgets.
+Monitors CPU/GPU temperatures, clocks, Lenovo LOQ/Legion fan RPMs, RAM/VRAM usage, and live network speeds with authentic Segoe Fluent Icons and taskbar-matched Acrylic/Mica themes — no PowerToys required.
 
 ---
 
-## Features
+## Editions
 
-- **Windows 11 Fluent Design**: Uses genuine Segoe Fluent Icons (`` CPU microchip with pins, `` GPU component, `` RAM module, `` Activity pulse graph).
-- **Independent Dock Modules**: In the Command Palette Dock edit menu, every metric appears as its own standalone button that can be enabled, disabled, and repositioned independently:
-  - `CPU Core`: Die / Package temperature
-  - `CPU Avg`: Aggregate average across all active CPU cores
-  - `GPU Core`: Graphics core temperature (NVIDIA / AMD / Intel)
-  - `CPU Usage`: Real-time processor load via Win32 `GetSystemTimes`
-  - `GPU Usage`: Graphics 3D engine load
-  - `Memory (RAM)`: Physical RAM in use and percentage via Win32 `GlobalMemoryStatusEx`
-- **Zero-UAC Silent Helper**: CPU Model-Specific Registers (MSR) require administrative privileges on modern Intel/AMD chips. Thermo includes a background helper (`ThermoHelper`) that runs silently via Windows Scheduled Task (`RunLevel: Highest`), eliminating annoying UAC popups every time you open Command Palette.
+| Edition | Folder | Tech Stack | Size / Footprint |
+|---|---|---|---|
+| **Thermo Rust Edition (Recommended)** | `ThermoRust/` | Rust + Win32 AppBar + Direct2D / DirectWrite / DirectComposition | **366 KB** single `.exe` (`~2.15 MB` installer) |
+| **ThermoDock (Standalone C#)** | `ThermoDock/` | .NET 10 + WinUI 3 + `LibreHardwareMonitorLib` | Self-contained WinAppSDK + integrated `--helper` |
+| **Command Palette Extension (Legacy)** | `Thermo/` + `ThermoHelper/` | PowerToys Command Palette out-of-process COM extension | Requires PowerToys + `.NET 10` |
+
+---
+
+## Features (`ThermoRust v1.0.0`)
+
+- **Taskbar-Matched Windows 11 Backdrops**: Supports **Acrylic**, **Mica**, **Mica Alt**, and **Transparent** with automatic Windows light/dark theme switching.
+- **Linked Hardware Metrics** (with detailed subtext & thermal color highlights):
+  - **CPU Core / CPU Avg**: Package & average temperature + CPU Fan RPM (`LENOVO_OTHER_METHOD` / `LENOVO_GAMEZONE_DATA` / ACPI via `--helper`)
+  - **CPU Usage**: Processor load (`GetSystemTimes`) + live CPU clock (`GHz` via `CallNtPowerInformation`)
+  - **GPU Core**: Graphics temperature (`nvml.dll`) + GPU Fan RPM
+  - **GPU Usage**: Graphics core load + GPU clock (`MHz`)
+  - **RAM**: Physical memory in use (`GlobalMemoryStatusEx`) + live **VRAM** (`used / total GB` via `nvmlDeviceGetMemoryInfo`)
+  - **Download & Upload**: Real-time hardware-NIC speed (`Kbps` / `Mbps` via per-LUID `GetIfTable2`, excluding virtual/VPN adapters) + rolling **15-minute `Max:` peak**
+- **Hybrid Edit Mode**: Right-click → **Edit** (or double-click / `Esc`) to organize metrics across **Left (`Start`)**, **Center**, and **Right (`End`)** `+` zones or drag freely anywhere on the bar without overlaps.
+- **Interactive Acrylic Telemetry Flyout**: Click any metric block for a live-updating telemetry summary card and one-click helper setup.
+- **Native Windows Integration**:
+  - Multi-monitor **Display** selector, **Top / Bottom / Left / Right** edge docking, **Default / Compact** sizing, and **Start with Windows** toggle.
+  - Smooth cubic ease-out **Auto-Hide** and fullscreen-aware Z-order handling (automatically hides for fullscreen games/videos while staying visible during `Alt+Tab` and `Win+Tab`).
+  - Integrated **`--helper`** scheduled task (`ThermoHardwareHelper`) for zero-UAC background WMI/sensor polling.
 
 ---
 
 ## Installation
 
-### Prerequisites
-- Windows 11 (22H2 or newer)
-- [PowerToys](https://github.com/microsoft/PowerToys) with Command Palette enabled (`Win + Alt + Space`)
-- [PawnIO](https://github.com/namazso/PawnIO) driver (`winget install namazso.PawnIO`) for CPU MSR reading
+### Prebuilt Release (Recommended)
+Download from the [**Thermo Rust Edition v1.0.0 Release**](https://github.com/lupixele/Thermo/releases/tag/rust-v1.0.0):
+- **Installer**: `Thermo-Rust-Setup-1.0.0-x64.exe` (installs to Program Files, optionally sets up logon autostart and the elevated `--helper` task)
+- **Portable**: `thermo-rust.exe` (single standalone executable — run anywhere, right-click → **Enable CPU & Fan Sensor Helper** for CPU temps & Lenovo fan RPMs)
 
-### Install via WinGet
-```bash
-winget install lupixele.Thermo
+---
+
+## Building from Source
+
+### 1. Rust Edition (`ThermoRust`)
+Prerequisites: Rust (`stable-x86_64-pc-windows-msvc`), Windows 11 SDK / MSVC Build Tools, and optionally [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
+
+```powershell
+cd ThermoRust
+cargo build --release
 ```
-*(Pending community manifest approval on microsoft/winget-pkgs)*
 
-### Local Development Setup
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/lupixele/Thermo.git
-   cd Thermo
-   ```
-2. Build the solution (.NET 10 SDK required):
-   ```bash
-   dotnet build Thermo.sln -c Debug -p:Platform=x64
-   ```
-3. Register the extension with Windows:
-   ```powershell
-   Add-AppxPackage -Register .\Thermo\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\AppxManifest.xml
-   ```
-4. Install the silent elevated CPU helper:
-   ```powershell
-   .\Install-ThermoHelper.ps1
-   ```
-5. Press `Win + Alt + Space`, search `Thermo`, and press Enter!
+Output binary: `ThermoRust\target\release\thermo-rust.exe`
+
+To compile the Windows Setup installer:
+```powershell
+ISCC.exe setup-rust.iss
+```
+
+### 2. Standalone C# Edition (`ThermoDock`) & Command Palette Extension (`Thermo.sln`)
+Prerequisites: .NET 10 SDK.
+
+```powershell
+dotnet build ThermoDock\ThermoDock.csproj -c Release -p:Platform=x64
+```
+
+Or build the full solution:
+```powershell
+dotnet build Thermo.sln -c Release -p:Platform=x64
+```
 
 ---
 
 ## Architecture
 
-- **Extension (`Thermo`)**: Out-of-process COM server implementing `Microsoft.CommandPalette.Extensions` (`IExtension`, `ICommandProvider3`). Targets `net10.0-windows10.0.26100.0` with WinUI MSIX loose deployment.
-- **Companion Service (`ThermoHelper`)**: Standalone background daemon reading CPU MSR registers via `LibreHardwareMonitorLib` and serving data to `Thermo` over named pipe `ThermoCpuPipe` with microsecond latency.
+- **`ThermoRust/`**: Native Win32 AppBar + Direct3D11/Direct2D/DirectComposition dock (`main.rs`, `renderer.rs`, `backdrop.rs`, `sensors.rs`, `settings.rs`) with built-in `--helper` WMI pipe/JSON server (`\\.\pipe\ThermoCpuPipe`).
+- **`ThermoDock/`**: Standalone WinUI 3 AppBar dock bundling `LibreHardwareMonitorLib` and integrated `--helper` mode in a single package.
+- **`Thermo/` & `ThermoHelper/`**: Original PowerToys Command Palette extension (`Microsoft.CommandPalette.Extensions`) and companion elevated helper.
 
 ---
 
