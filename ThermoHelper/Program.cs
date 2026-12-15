@@ -13,6 +13,10 @@ public class SensorData
 {
     public float CpuPackage { get; set; }
     public float CpuAverage { get; set; }
+    public float? CpuFanRpm { get; set; }
+    public float? GpuFanRpm { get; set; }
+    public float? CpuClockMhz { get; set; }
+    public float? GpuTemperature { get; set; }
     public long TimestampTicks { get; set; }
 }
 
@@ -36,6 +40,14 @@ public static class Program
     {
         Directory.CreateDirectory(FallbackDir);
         Log("ThermoHelper starting. Elevated: " + new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
+
+        if (args.Length > 0 && string.Equals(args[0], "--dump-sensors", StringComparison.OrdinalIgnoreCase))
+        {
+            var dumpPath = Path.Combine(FallbackDir, "sensors-dump.txt");
+            SensorDump.Write(dumpPath);
+            Log("Sensor dump written to " + dumpPath);
+            return;
+        }
 
         using var mutex = new Mutex(true, @"Global\ThermoHelperInstance", out var isNew);
         if (!isNew)
@@ -75,17 +87,21 @@ public static class Program
         // Background thread: update LHM CPU temperatures every 1.5 seconds
         var sampleThread = new Thread(() =>
         {
+            var lenovo = LenovoWmiSensors.TryCreate();
+            Log("Lenovo WMI sensors: " + (lenovo != null ? "available" : "unavailable"));
+
             while (true)
             {
                 try
                 {
+                    float pkg = 0;
+                    float avg = 0;
+                    int coreCount = 0;
+                    float coreSum = 0;
+                    float maxCoreClock = 0;
+
                     if (computer != null)
                     {
-                        float pkg = 0;
-                        float avg = 0;
-                        int coreCount = 0;
-                        float coreSum = 0;
-
                         foreach (var hw in computer.Hardware)
                         {
                             if (hw.HardwareType == HardwareType.Cpu)
@@ -93,7 +109,9 @@ public static class Program
                                 hw.Update();
                                 foreach (var s in hw.Sensors)
                                 {
-                                    if (s.SensorType == SensorType.Temperature && s.Value.HasValue)
+                                    if (!s.Value.HasValue) continue;
+
+                                    if (s.SensorType == SensorType.Temperature)
                                     {
                                         if (string.Equals(s.Name, "CPU Package", StringComparison.OrdinalIgnoreCase))
                                         {
@@ -109,6 +127,12 @@ public static class Program
                                             coreCount++;
                                         }
                                     }
+                                    else if (s.SensorType == SensorType.Clock &&
+                                             s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        // "CPU Core #1" on some CPUs, "P-Core #1"/"E-Core #1" on hybrid Intel.
+                                        maxCoreClock = Math.Max(maxCoreClock, s.Value.Value);
+                                    }
                                 }
                             }
                         }
@@ -117,33 +141,52 @@ public static class Program
                         {
                             avg = coreSum / coreCount;
                         }
+                    }
 
-                        if (pkg > 0)
+                    float? cpuFanRpm = null;
+                    float? gpuFanRpm = null;
+                    float? gpuTemperature = null;
+                    if (lenovo != null)
+                    {
+                        var lenovoReadings = lenovo.Read();
+                        cpuFanRpm = lenovoReadings.CpuFanRpm;
+                        gpuFanRpm = lenovoReadings.GpuFanRpm;
+                        gpuTemperature = lenovoReadings.GpuTemperature;
+                        if (pkg <= 0 && lenovoReadings.CpuTemperature > 0)
                         {
-                            lock (lockObj)
-                            {
-                                sensorData.CpuPackage = pkg;
-                                sensorData.CpuAverage = avg > 0 ? avg : pkg;
-                                sensorData.TimestampTicks = DateTime.UtcNow.Ticks;
-                            }
+                            pkg = lenovoReadings.CpuTemperature.Value;
+                        }
+                    }
 
-                            // Write fallback file
-                            try
-                            {
-                                var json = JsonSerializer.Serialize(sensorData);
-                                var tmpFile = FallbackFile + ".tmp";
-                                File.WriteAllText(tmpFile, json);
-                                File.Move(tmpFile, FallbackFile, true);
-                            }
-                            catch (Exception ex)
-                            {
-                                Log("WriteFallbackFile error: " + ex.Message);
-                            }
-                        }
-                        else
+                    if (pkg > 0 || cpuFanRpm > 0 || gpuFanRpm > 0)
+                    {
+                        lock (lockObj)
                         {
-                            Log("No CPU Package temp found in tick.");
+                            sensorData.CpuPackage = pkg;
+                            sensorData.CpuAverage = avg > 0 ? avg : pkg;
+                            sensorData.CpuFanRpm = cpuFanRpm;
+                            sensorData.GpuFanRpm = gpuFanRpm;
+                            sensorData.CpuClockMhz = maxCoreClock > 0 ? (float?)maxCoreClock : null;
+                            sensorData.GpuTemperature = gpuTemperature;
+                            sensorData.TimestampTicks = DateTime.UtcNow.Ticks;
                         }
+
+                        // Write fallback file
+                        try
+                        {
+                            var json = JsonSerializer.Serialize(sensorData);
+                            var tmpFile = FallbackFile + ".tmp";
+                            File.WriteAllText(tmpFile, json);
+                            File.Move(tmpFile, FallbackFile, true);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log("WriteFallbackFile error: " + ex.Message);
+                        }
+                    }
+                    else
+                    {
+                        Log("No CPU temperature or fan sensors found in tick.");
                     }
                 }
                 catch (Exception ex)

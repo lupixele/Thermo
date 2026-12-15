@@ -84,20 +84,20 @@ internal sealed partial class TemperaturePage : ListPage, IDisposable
     {
         // 1. Temperatures
         _cpuPkgItem.Title = $"CPU Core: {reading.FormatCpuPackage()}";
-        _cpuPkgItem.Subtitle = "Package temperature";
+        _cpuPkgItem.Subtitle = $"Package · Fan {reading.FormatCpuFan()}";
 
         _cpuAvgItem.Title = $"CPU Avg: {reading.FormatCpuAverage()}";
-        _cpuAvgItem.Subtitle = "Core average";
+        _cpuAvgItem.Subtitle = $"Core average · Fan {reading.FormatCpuFan()}";
 
         _gpuItem.Title = $"GPU Core: {reading.FormatGpuCore()}";
-        _gpuItem.Subtitle = "Graphics core temperature";
+        _gpuItem.Subtitle = $"Graphics core · Fan {reading.FormatGpuFan()}";
 
         // 2. Usages & Memory
         _cpuUsageItem.Title = $"CPU Usage: {reading.FormatCpuUsage()}";
-        _cpuUsageItem.Subtitle = "Processor load";
+        _cpuUsageItem.Subtitle = $"Clock {reading.FormatCpuClock()}";
 
         _gpuUsageItem.Title = $"GPU Usage: {reading.FormatGpuUsage()}";
-        _gpuUsageItem.Subtitle = "Graphics 3D / core load";
+        _gpuUsageItem.Subtitle = $"Clock {reading.FormatGpuClock()}";
 
         _memItem.Title = $"Memory: {reading.FormatMemoryDetailed()}";
         _memItem.Subtitle = "RAM in use";

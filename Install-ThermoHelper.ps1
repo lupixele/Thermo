@@ -1,4 +1,4 @@
-# Register ThermoHelper as an elevated background scheduled task
+# Register Thermo (--helper) as an elevated background scheduled task
 # Runs automatically at logon with highest privileges so CPU MSR temperatures
 # can be sampled with zero UAC prompts.
 
@@ -11,16 +11,22 @@ if (-not $isAdmin) {
     exit
 }
 
-$helperExe = "P:\Magnanimity\Projects\Thermo\Thermo\bin\Debug\net10.0-windows10.0.26100.0\win-x64\ThermoHelper.exe"
+$thermoExe = Join-Path $PSScriptRoot "Thermo.exe"
+if (-not (Test-Path $thermoExe)) {
+    $thermoExe = Join-Path $PSScriptRoot "ThermoDock\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\Thermo.exe"
+}
+if (-not (Test-Path $thermoExe)) {
+    $thermoExe = Join-Path $PSScriptRoot "ThermoDock\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\Thermo.exe"
+}
 
-if (-not (Test-Path $helperExe)) {
-    Write-Error "ThermoHelper.exe not found at $helperExe. Build the solution first."
+if (-not (Test-Path $thermoExe)) {
+    Write-Error "Thermo.exe not found at $thermoExe. Build ThermoDock first."
     exit 1
 }
 
 Write-Host "Registering ThermoHardwareHelper scheduled task..." -ForegroundColor Cyan
 
-$action = New-ScheduledTaskAction -Execute $helperExe
+$action = New-ScheduledTaskAction -Execute $thermoExe -Argument "--helper"
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
@@ -29,4 +35,3 @@ Register-ScheduledTask -TaskName "ThermoHardwareHelper" -Action $action -Trigger
 Start-ScheduledTask -TaskName "ThermoHardwareHelper" -ErrorAction SilentlyContinue
 
 Write-Host "ThermoHardwareHelper successfully registered and started!" -ForegroundColor Green
-Write-Host "CPU Package and Core Average temperatures will now be sampled continuously." -ForegroundColor Gray

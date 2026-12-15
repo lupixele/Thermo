@@ -10,7 +10,13 @@ public class HelperData
 {
     public float CpuPackage { get; set; }
     public float CpuAverage { get; set; }
+    public float? CpuFanRpm { get; set; }
+    public float? GpuFanRpm { get; set; }
+    public float? CpuClockMhz { get; set; }
+    public float? GpuTemperature { get; set; }
     public long TimestampTicks { get; set; }
+
+    public bool HasUsefulData => CpuPackage > 0 || CpuFanRpm > 0 || GpuFanRpm > 0;
 }
 
 public static class ElevatedSensorClient
@@ -28,12 +34,12 @@ public static class ElevatedSensorClient
             using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             await client.ConnectAsync(150);
 
-            var buffer = new byte[256];
+            var buffer = new byte[4096];
             int read = await client.ReadAsync(buffer.AsMemory(0, buffer.Length));
             if (read > 0)
             {
                 var data = JsonSerializer.Deserialize<HelperData>(new ReadOnlySpan<byte>(buffer, 0, read));
-                if (data != null && data.CpuPackage > 0)
+                if (data != null && data.HasUsefulData)
                 {
                     return data;
                 }
@@ -54,7 +60,7 @@ public static class ElevatedSensorClient
                 {
                     // Verify data freshness (within last 10 seconds)
                     var age = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - data.TimestampTicks);
-                    if (age.TotalSeconds < 10 && data.CpuPackage > 0)
+                    if (age.TotalSeconds < 10 && data.HasUsefulData)
                     {
                         return data;
                     }

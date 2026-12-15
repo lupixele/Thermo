@@ -145,11 +145,16 @@ public partial class ThermoCommandsProvider : CommandProvider
 
         // Update individual dock buttons
         _cpuCoreItem.Title = $"CPU Core: {reading.FormatCpuPackage()}";
+        _cpuCoreItem.Subtitle = $"Fan {reading.FormatCpuFan()}";
         _cpuAvgItem.Title = $"CPU Avg: {reading.FormatCpuAverage()}";
+        _cpuAvgItem.Subtitle = $"Fan {reading.FormatCpuFan()}";
         _gpuCoreItem.Title = $"GPU Core: {reading.FormatGpuCore()}";
+        _gpuCoreItem.Subtitle = $"Fan {reading.FormatGpuFan()}";
 
         _cpuUsageItem.Title = $"CPU: {reading.FormatCpuUsage()}";
+        _cpuUsageItem.Subtitle = $"Clock {reading.FormatCpuClock()}";
         _gpuUsageItem.Title = $"GPU: {reading.FormatGpuUsage()}";
+        _gpuUsageItem.Subtitle = $"Clock {reading.FormatGpuClock()}";
         _memoryItem.Title = $"RAM: {reading.FormatMemoryDock()}";
     }
 

@@ -22,10 +22,32 @@ public class HardwareReading
     public float? MemoryUsedGb { get; set; }
     public float? MemoryTotalGb { get; set; }
 
+    // Fans & clocks
+    public float? CpuFanRpm { get; set; }
+    public float? GpuFanRpm { get; set; }
+    public float? GpuFanPercent { get; set; }
+    public float? CpuClockMhz { get; set; }
+    public float? GpuClockMhz { get; set; }
+
     // Formatters
     public string FormatCpuPackage() => CpuPackage.HasValue ? $"{Math.Round(CpuPackage.Value)}°C" : "--";
     public string FormatCpuAverage() => CpuAverage.HasValue ? $"{Math.Round(CpuAverage.Value)}°C" : "--";
     public string FormatGpuCore() => GpuCore.HasValue ? $"{Math.Round(GpuCore.Value)}°C" : "--";
+
+    public string FormatCpuFan() => CpuFanRpm.HasValue ? $"{Math.Round(CpuFanRpm.Value)} RPM" : "--";
+    public string FormatGpuFan() => GpuFanRpm.HasValue
+        ? $"{Math.Round(GpuFanRpm.Value)} RPM"
+        : GpuFanPercent.HasValue ? $"{Math.Round(GpuFanPercent.Value)}%" : "--";
+    public string FormatCpuClock() => FormatClock(CpuClockMhz);
+    public string FormatGpuClock() => FormatClock(GpuClockMhz);
+
+    private static string FormatClock(float? mhz)
+    {
+        if (!mhz.HasValue || mhz.Value <= 0) return "--";
+        return mhz.Value >= 1000
+            ? $"{mhz.Value / 1000:0.##} GHz"
+            : $"{Math.Round(mhz.Value)} MHz";
+    }
 
     public string FormatCpuUsage() => CpuUsage.HasValue ? $"{Math.Round(CpuUsage.Value)}%" : "--";
     public string FormatGpuUsage() => GpuUsage.HasValue ? $"{Math.Round(GpuUsage.Value)}%" : "--";
@@ -51,6 +73,7 @@ public sealed class TemperatureService : IDisposable
     private static readonly object _sync = new();
 
     private readonly Computer? _computer;
+    private readonly CpuClockCounter _cpuClock = new();
     private HardwareReading _currentReading = new();
     private readonly object _readingLock = new();
 
@@ -136,8 +159,11 @@ public sealed class TemperatureService : IDisposable
         float? directCpuPkg = null;
         float? directCpuAvg = null;
         float? directCpuLoad = null;
+        float? gpuFanRpm = null;
+        float? gpuFanPercent = null;
+        float? gpuClockMhz = null;
 
-        // 1. Direct hardware sample (GPU Temp/Load & CPU fallback)
+        // 1. Direct hardware sample (GPU Temp/Load/Fan/Clock & CPU fallback)
         if (_computer != null)
         {
             try
@@ -171,6 +197,26 @@ public sealed class TemperatureService : IDisposable
                                     {
                                         gpuLoad = s.Value.Value;
                                     }
+                                }
+                                else if (s.SensorType == SensorType.Clock &&
+                                         s.Name.StartsWith("GPU Core", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    gpuClockMhz = s.Value.Value;
+                                }
+                                else if (s.SensorType == SensorType.Fan &&
+                                         (s.Name.StartsWith("GPU Fan", StringComparison.OrdinalIgnoreCase) ||
+                                          string.Equals(s.Name, "GPU", StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    gpuFanRpm = gpuFanRpm.HasValue
+                                        ? Math.Max(gpuFanRpm.Value, s.Value.Value)
+                                        : s.Value.Value;
+                                }
+                                else if (s.SensorType == SensorType.Control &&
+                                         s.Name.StartsWith("GPU Fan", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    gpuFanPercent = gpuFanPercent.HasValue
+                                        ? Math.Max(gpuFanPercent.Value, s.Value.Value)
+                                        : s.Value.Value;
                                 }
                             }
                         }
@@ -212,6 +258,9 @@ public sealed class TemperatureService : IDisposable
         // 2. Query elevated helper for accurate CPU MSR reading
         var helperData = await ElevatedSensorClient.TryReadAsync();
 
+        // 2b. Live effective CPU clock from Windows PDH (helper MSR clock is the fallback)
+        float? cpuClockMhz = _cpuClock.ReadMhz();
+
         // 3. Compute CPU Usage from Win32 GetSystemTimes
         float cpuUsage = directCpuLoad ?? 0;
         if (GetSystemTimes(out long idleTime, out long kernelTime, out long userTime))
@@ -246,14 +295,19 @@ public sealed class TemperatureService : IDisposable
 
         var newReading = new HardwareReading
         {
-            GpuCore = gpuTemp,
+            GpuCore = gpuTemp ?? helperData?.GpuTemperature,
             GpuUsage = gpuLoad,
-            CpuPackage = helperData != null ? helperData.CpuPackage : directCpuPkg,
-            CpuAverage = helperData != null ? helperData.CpuAverage : directCpuAvg,
+            CpuPackage = helperData != null && helperData.CpuPackage > 0 ? helperData.CpuPackage : directCpuPkg,
+            CpuAverage = helperData != null && helperData.CpuAverage > 0 ? helperData.CpuAverage : directCpuAvg,
             CpuUsage = cpuUsage,
             MemoryUsagePercent = memPercent,
             MemoryUsedGb = memUsedGb,
             MemoryTotalGb = memTotalGb,
+            CpuFanRpm = helperData?.CpuFanRpm,
+            GpuFanRpm = helperData?.GpuFanRpm ?? gpuFanRpm,
+            GpuFanPercent = gpuFanPercent,
+            CpuClockMhz = cpuClockMhz ?? helperData?.CpuClockMhz,
+            GpuClockMhz = gpuClockMhz,
             IsCpuHelperConnected = helperData != null
         };
 
@@ -270,22 +324,23 @@ public sealed class TemperatureService : IDisposable
         try
         {
             var appDir = AppContext.BaseDirectory;
-            var helperExe = Path.Combine(appDir, "ThermoHelper.exe");
+            var helperExe = Path.Combine(appDir, "helper", "ThermoHelper.exe");
             if (!File.Exists(helperExe))
             {
-                var devHelper = Path.GetFullPath(Path.Combine(appDir, "..", "..", "..", "..", "ThermoHelper", "bin", "Debug", "net10.0-windows10.0.26100.0", "win-x64", "ThermoHelper.exe"));
+                var devHelper = Path.GetFullPath(Path.Combine(appDir, "..", "..", "..", "..", "..", "..", "ThermoHelper", "bin", "x64", "Debug", "net10.0-windows10.0.26100.0", "win-x64", "ThermoHelper.exe"));
                 if (File.Exists(devHelper))
                 {
                     helperExe = devHelper;
                 }
             }
 
+            var helperDir = Path.GetDirectoryName(helperExe) ?? appDir;
             var scriptPath = Path.Combine(Path.GetTempPath(), "thermo-setup.ps1");
             var script = $@"
-$action = New-ScheduledTaskAction -Execute '{helperExe.Replace("'", "''")}'
+$action = New-ScheduledTaskAction -Execute '{helperExe.Replace("'", "''")}' -WorkingDirectory '{helperDir.Replace("'", "''")}'
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'ThermoHardwareHelper' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
 Start-ScheduledTask -TaskName 'ThermoHardwareHelper'
 ";
@@ -306,6 +361,7 @@ Start-ScheduledTask -TaskName 'ThermoHardwareHelper'
 
     public void Dispose()
     {
+        _cpuClock.Dispose();
         try
         {
             _computer?.Close();

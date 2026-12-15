@@ -36,8 +36,10 @@ jobs:
           # Copy extension build output
           Copy-Item -Path "Thermo\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\*" -Destination $releaseDir -Recurse
 
-          # Copy helper build output
-          Copy-Item -Path "ThermoHelper\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\ThermoHelper.*" -Destination $releaseDir
+          # Copy helper build output into its own folder (must not sit next to the
+          # extension's self-contained hostfxr.dll, or its apphost cannot find .NET)
+          New-Item -ItemType Directory -Force -Path "$releaseDir\helper"
+          Copy-Item -Path "ThermoHelper\bin\x64\Release\net10.0-windows10.0.26100.0\win-x64\*" -Destination "$releaseDir\helper" -Recurse
 
           # Copy scripts and licenses
           Copy-Item -Path "Install-ThermoHelper.ps1", "Uninstall-ThermoHelper.ps1", "README.md", "LICENSE" -Destination $releaseDir

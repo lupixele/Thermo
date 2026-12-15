@@ -2,7 +2,12 @@
 bin/
 obj/
 publish/
+target/
 Installer/
+installer/
+
+## Reference clones
+PowerToys/
 
 ## Visual Studio & JetBrains
 .vs/
